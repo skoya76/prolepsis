@@ -275,6 +275,8 @@ func bootstrapBackend(cfg config.ServerConfig, haveWAL bool) (backend *bootstrap
 		}
 	}
 
+	beHooks.Sessions.Load(be)
+
 	return &bootstrappedBackend{
 		beHooks:  beHooks,
 		be:       be,
