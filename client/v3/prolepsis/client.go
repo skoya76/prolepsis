@@ -1,0 +1,203 @@
+// Copyright 2026 The etcd Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Package prolepsis is a client that sends each write to the leader and to the
+// next proleptor of an etcd cluster running with --experimental-prolepsis, so
+// that a write survives a leader failure without waiting for a new election.
+// The servers run each write once.
+package prolepsis
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc/metadata"
+
+	clientv3 "go.etcd.io/etcd/client/v3"
+)
+
+const (
+	metadataKey    = "prolepsis-request"
+	attemptTimeout = time.Second
+	statusTimeout  = 500 * time.Millisecond
+	retryBackoff   = 100 * time.Millisecond
+)
+
+// Client sends one write at a time; a retry keeps the request id.
+type Client struct {
+	endpoints []string
+	clients   map[string]*clientv3.Client // one single-endpoint client per endpoint
+	clientID  uint64
+
+	reqMu     sync.Mutex // one outstanding request
+	requestID uint64
+
+	mu      sync.Mutex
+	targets []string // the leader and the next proleptor, nil if unknown
+}
+
+// New creates a Client with one connection per endpoint in cfg.
+func New(cfg clientv3.Config) (*Client, error) {
+	c := &Client{endpoints: cfg.Endpoints, clients: map[string]*clientv3.Client{}, clientID: rand.Uint64()}
+	for _, ep := range cfg.Endpoints {
+		ecfg := cfg
+		ecfg.Endpoints = []string{ep}
+		cli, err := clientv3.New(ecfg)
+		if err != nil {
+			c.Close()
+			return nil, err
+		}
+		c.clients[ep] = cli
+	}
+	return c, nil
+}
+
+// Close closes the connections to all endpoints.
+func (c *Client) Close() error {
+	var errs []error
+	for _, cli := range c.clients {
+		errs = append(errs, cli.Close())
+	}
+	return errors.Join(errs...)
+}
+
+func (c *Client) Put(ctx context.Context, key, val string, opts ...clientv3.OpOption) (*clientv3.PutResponse, error) {
+	r, err := c.Do(ctx, clientv3.OpPut(key, val, opts...))
+	return r.Put(), err
+}
+
+func (c *Client) Delete(ctx context.Context, key string, opts ...clientv3.OpOption) (*clientv3.DeleteResponse, error) {
+	r, err := c.Do(ctx, clientv3.OpDelete(key, opts...))
+	return r.Del(), err
+}
+
+func (c *Client) Txn(ctx context.Context, cmps []clientv3.Cmp, thenOps, elseOps []clientv3.Op) (*clientv3.TxnResponse, error) {
+	r, err := c.Do(ctx, clientv3.OpTxn(cmps, thenOps, elseOps))
+	return r.Txn(), err
+}
+
+// Do sends a write to the leader and to the next proleptor, returns the first
+// success, and retries with the same request id until ctx is done.
+func (c *Client) Do(ctx context.Context, op clientv3.Op) (clientv3.OpResponse, error) {
+	c.reqMu.Lock()
+	defer c.reqMu.Unlock()
+	c.requestID++
+	mctx := metadata.AppendToOutgoingContext(ctx, metadataKey,
+		strconv.FormatUint(c.clientID, 10)+":"+strconv.FormatUint(c.requestID, 10))
+	for {
+		resp, err := c.send(mctx, op)
+		if err == nil {
+			return resp, nil
+		}
+		select {
+		case <-ctx.Done():
+			return clientv3.OpResponse{}, errors.Join(ctx.Err(), err)
+		case <-time.After(retryBackoff):
+		}
+	}
+}
+
+func (c *Client) send(ctx context.Context, op clientv3.Op) (clientv3.OpResponse, error) {
+	targets := c.findTargets(ctx)
+	if len(targets) == 0 {
+		return clientv3.OpResponse{}, errors.New("prolepsis: no leader or proleptor found")
+	}
+	ctx, cancel := context.WithTimeout(ctx, attemptTimeout)
+	defer cancel()
+	type result struct {
+		resp clientv3.OpResponse
+		err  error
+	}
+	results := make(chan result, len(targets))
+	for _, ep := range targets {
+		go func() {
+			r, err := c.clients[ep].Do(ctx, op)
+			results <- result{r, err}
+		}()
+	}
+	var err error
+	for range targets {
+		r := <-results
+		if r.err == nil {
+			return r.resp, nil
+		}
+		err = r.err
+		c.mu.Lock()
+		c.targets = nil // a server failed: look up the targets again
+		c.mu.Unlock()
+	}
+	return clientv3.OpResponse{}, err
+}
+
+// findTargets returns the endpoints of the leader and of the next proleptor.
+// The proleptor of term t is the ((t-1) mod n)-th of the n sorted member ids.
+// Without a leader, it returns the proleptors of this term and the next.
+func (c *Client) findTargets(ctx context.Context) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.targets != nil {
+		return c.targets
+	}
+	var (
+		wg           sync.WaitGroup
+		smu          sync.Mutex
+		endpointOf   = map[uint64]string{}
+		leader, term uint64
+		ids          []uint64
+	)
+	for _, ep := range c.endpoints {
+		wg.Go(func() {
+			sctx, cancel := context.WithTimeout(ctx, statusTimeout)
+			defer cancel()
+			st, err := c.clients[ep].Status(sctx, ep)
+			if err != nil {
+				return
+			}
+			ml, err := c.clients[ep].MemberList(sctx, clientv3.WithSerializable())
+			smu.Lock()
+			defer smu.Unlock()
+			endpointOf[st.Header.MemberId] = ep
+			if st.RaftTerm > term || st.RaftTerm == term && st.Leader != 0 {
+				leader, term = st.Leader, st.RaftTerm
+			}
+			if err == nil && ids == nil {
+				for _, m := range ml.Members {
+					ids = append(ids, m.ID)
+				}
+				slices.Sort(ids)
+			}
+		})
+	}
+	wg.Wait()
+	if len(ids) == 0 {
+		return nil
+	}
+	want := []uint64{leader, ids[term%uint64(len(ids))]}
+	if leader == 0 {
+		want[0] = ids[(term+uint64(len(ids))-1)%uint64(len(ids))]
+	}
+	var targets []string
+	for _, id := range want {
+		if ep, ok := endpointOf[id]; ok && !slices.Contains(targets, ep) {
+			targets = append(targets, ep)
+		}
+	}
+	c.targets = targets
+	return targets
+}
