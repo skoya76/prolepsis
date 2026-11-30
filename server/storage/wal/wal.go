@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,7 @@ const (
 	StateType
 	CrcType
 	SnapshotType
+	StageEntryType
 
 	// warnSyncDuration is the amount of time allotted to an fsync before
 	// logging a warning
@@ -78,8 +80,9 @@ type WAL struct {
 	// dirFile is a fd for the wal directory for syncing on Rename
 	dirFile *os.File
 
-	metadata []byte            // metadata recorded at the head of each WAL
-	state    *raftpb.HardState // hardstate recorded at the head of WAL
+	metadata []byte               // metadata recorded at the head of each WAL
+	state    *raftpb.HardState    // hardstate recorded at the head of WAL
+	stages   []*raftpb.StageEntry // stage entries, rewritten at the head of each segment
 
 	start     *walpb.Snapshot // snapshot to start reading
 	decoder   Decoder         // decoder to Decode records
@@ -481,6 +484,7 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 	}
 	decoder := w.decoder
 
+	w.stages = nil
 	var match bool
 	for err = decoder.Decode(rec); err == nil; err = decoder.Decode(rec) {
 		switch rec.GetType() {
@@ -504,6 +508,15 @@ func (w *WAL) ReadAll() (metadata []byte, state *raftpb.HardState, ents []*raftp
 
 		case StateType:
 			state = MustUnmarshalState(rec.Data)
+
+		case StageEntryType:
+			var e raftpb.StageEntry
+			pbutil.MustUnmarshalMessage(&e, rec.Data)
+			if !slices.ContainsFunc(w.stages, func(x *raftpb.StageEntry) bool {
+				return x.GetTerm() == e.GetTerm() && x.GetSeq() == e.GetSeq()
+			}) {
+				w.stages = append(w.stages, &e)
+			}
 
 		case MetadataType:
 			if metadata != nil && !bytes.Equal(metadata, rec.Data) {
@@ -758,7 +771,7 @@ func Verify(lg *zap.Logger, walDir string, snap *walpb.Snapshot) (*raftpb.HardSt
 			}
 		// We ignore all entry and state type records as these
 		// are not necessary for validating the WAL contents
-		case EntryType:
+		case EntryType, StageEntryType:
 		case StateType:
 			pbutil.MustUnmarshalMessage(state, rec.Data)
 		default:
@@ -823,6 +836,12 @@ func (w *WAL) cut() error {
 
 	if err = w.saveState(w.state); err != nil {
 		return err
+	}
+
+	for _, e := range w.stages {
+		if err = w.saveStageEntry(e); err != nil {
+			return err
+		}
 	}
 
 	// atomically move temp wal file to wal file
@@ -990,6 +1009,38 @@ func (w *WAL) saveState(s *raftpb.HardState) error {
 	b := pbutil.MustMarshalMessage(s)
 	rec := &walpb.Record{Type: new(StateType), Data: b}
 	return w.encoder.encode(rec)
+}
+
+func (w *WAL) saveStageEntry(e *raftpb.StageEntry) error {
+	return w.encoder.encode(&walpb.Record{Type: new(StageEntryType), Data: pbutil.MustMarshalMessage(e)})
+}
+
+// StageEntries returns the stage entries read by ReadAll or saved since.
+func (w *WAL) StageEntries() []*raftpb.StageEntry {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]*raftpb.StageEntry(nil), w.stages...)
+}
+
+// DropStageEntries forgets the stage entries of terms up to term. The records
+// stay on disk until the next segment cut.
+func (w *WAL) DropStageEntries(term uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.stages = slices.DeleteFunc(w.stages, func(e *raftpb.StageEntry) bool { return e.GetTerm() <= term })
+}
+
+// SaveStageEntries saves stage entries and blocks until they are on stable storage.
+func (w *WAL) SaveStageEntries(entries []*raftpb.StageEntry) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, e := range entries {
+		if err := w.saveStageEntry(e); err != nil {
+			return err
+		}
+	}
+	w.stages = append(w.stages, entries...)
+	return w.sync()
 }
 
 func (w *WAL) Save(st *raftpb.HardState, ents []*raftpb.Entry) error {

@@ -159,9 +159,9 @@ func StartEtcd(inCfg *Config) (e *Etcd, err error) {
 		urlsmap types.URLsMap
 		token   string
 	)
-	memberInitialized := true
-	if !isMemberInitialized(cfg) {
-		memberInitialized = false
+	memberInitialized := isMemberInitialized(cfg)
+	// Prolepsis derives the proleptors from the initial cluster, even on restart.
+	if !memberInitialized || cfg.ExperimentalProlepsis {
 		urlsmap, token, err = cfg.PeerURLsMapAndToken("etcd")
 		if err != nil {
 			return e, fmt.Errorf("error setting up initial cluster: %w", err)
@@ -217,6 +217,7 @@ func StartEtcd(inCfg *Config) (e *Etcd, err error) {
 		CorruptCheckTime:                  cfg.CorruptCheckTime,
 		CompactHashCheckTime:              cfg.CompactHashCheckTime,
 		PreVote:                           cfg.PreVote,
+		Prolepsis:                         cfg.ExperimentalProlepsis,
 		Logger:                            cfg.logger,
 		ForceNewCluster:                   cfg.ForceNewCluster,
 		EnableGRPCGateway:                 cfg.EnableGRPCGateway,

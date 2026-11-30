@@ -40,6 +40,15 @@ func (p *StorageRecorder) Save(st *raftpb.HardState, ents []*raftpb.Entry) error
 	return nil
 }
 
+func (p *StorageRecorder) SaveStageEntries(entries []*raftpb.StageEntry) error {
+	p.Record(testutil.Action{Name: "SaveStageEntries"})
+	return nil
+}
+
+func (p *StorageRecorder) DropStageEntries(term uint64) {}
+
+func (p *StorageRecorder) StageEntries() []*raftpb.StageEntry { return nil }
+
 func (p *StorageRecorder) SaveSnap(st *raftpb.Snapshot) error {
 	if !raft.IsEmptySnap(st) {
 		p.Record(testutil.Action{Name: "SaveSnap"})

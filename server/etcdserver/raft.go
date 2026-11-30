@@ -234,6 +234,16 @@ func (r *raftNode) start(rh *raftReadyHandler) {
 					return
 				}
 
+				// Stage entries must be on disk before any message is sent.
+				if len(rd.StageEntries) != 0 {
+					if err := r.storage.SaveStageEntries(rd.StageEntries); err != nil {
+						r.lg.Fatal("failed to save stage entries", zap.Error(err))
+					}
+					if err := r.raftStorage.AppendStageEntries(rd.StageEntries); err != nil {
+						r.lg.Fatal("failed to append stage entries", zap.Error(err))
+					}
+				}
+
 				// the leader can write to its disk in parallel with replicating to the followers and then
 				// writing to their disks.
 				// For more details, check raft thesis 10.2.1
@@ -255,6 +265,10 @@ func (r *raftNode) start(rh *raftReadyHandler) {
 				// gofail: var raftBeforeSave struct{}
 				if err := r.storage.Save(rd.HardState, rd.Entries); err != nil {
 					r.lg.Fatal("failed to save Raft hard state and entries", zap.Error(err))
+				}
+				if rd.StageDropThrough != 0 {
+					r.storage.DropStageEntries(rd.StageDropThrough)
+					r.raftStorage.DropStageEntries(rd.StageDropThrough)
 				}
 				if !raft.IsEmptyHardState(rd.HardState) {
 					proposalsCommitted.Set(float64(rd.HardState.GetCommit()))

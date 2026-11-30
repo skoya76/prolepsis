@@ -25,6 +25,7 @@ import (
 
 	"go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/version"
+	"go.etcd.io/etcd/server/v3/etcdserver/prolepsis"
 	"go.etcd.io/etcd/server/v3/internal/legacyv2"
 	"go.etcd.io/raft/v3/raftpb"
 )
@@ -106,6 +107,7 @@ func visitEntryData(entryType raftpb.EntryType, data []byte, visitor Visitor) er
 	var msg protoreflect.Message
 	switch entryType {
 	case raftpb.EntryNormal:
+		data, _, _, _ = prolepsis.Unwrap(data)
 		var raftReq etcdserverpb.InternalRaftRequest
 		if err := proto.Unmarshal(data, &raftReq); err != nil {
 			// etcd 3.5 or earlier could write legacy v2 metadata requests

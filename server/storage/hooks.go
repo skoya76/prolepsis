@@ -36,14 +36,19 @@ type BackendHooks struct {
 	// not initialized `confState` is meaningless.
 	confStateDirty bool
 	confStateLock  sync.Mutex
+
+	Sessions *ProlepsisSessions
 }
 
 func NewBackendHooks(lg *zap.Logger, indexer cindex.ConsistentIndexer) *BackendHooks {
-	return &BackendHooks{lg: lg, indexer: indexer}
+	return &BackendHooks{lg: lg, indexer: indexer, Sessions: &ProlepsisSessions{}}
 }
 
 func (bh *BackendHooks) OnPreCommitUnsafe(tx backend.UnsafeReadWriter) {
 	bh.indexer.UnsafeSave(tx)
+	if bh.Sessions != nil {
+		bh.Sessions.unsafeSave(tx)
+	}
 	bh.confStateLock.Lock()
 	defer bh.confStateLock.Unlock()
 	if bh.confStateDirty {

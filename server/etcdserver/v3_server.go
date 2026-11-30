@@ -36,6 +36,7 @@ import (
 	"go.etcd.io/etcd/server/v3/etcdserver/api/membership"
 	apply2 "go.etcd.io/etcd/server/v3/etcdserver/apply"
 	"go.etcd.io/etcd/server/v3/etcdserver/errors"
+	"go.etcd.io/etcd/server/v3/etcdserver/prolepsis"
 	"go.etcd.io/etcd/server/v3/etcdserver/txn"
 	"go.etcd.io/etcd/server/v3/features"
 	"go.etcd.io/etcd/server/v3/lease"
@@ -1067,6 +1068,10 @@ func (s *EtcdServer) processInternalRaftRequestOnce(ctx context.Context, r *pb.I
 	r.Header = &pb.RequestHeader{
 		ID: s.reqIDGen.Next(),
 	}
+	clientID, requestID, dual := prolepsisRequest(ctx, r)
+	if dual {
+		r.Header.ID = prolepsis.WaitID(clientID, requestID)
+	}
 
 	// check authinfo if it is not InternalAuthenticateRequest
 	if r.Authenticate == nil {
@@ -1104,14 +1109,25 @@ func (s *EtcdServer) processInternalRaftRequestOnce(ctx context.Context, r *pb.I
 	if id == 0 {
 		id = r.Header.ID
 	}
-	ch := s.w.Register(id)
+	var ch <-chan any
+	if dual {
+		if ch, err = s.registerProlepsisWait(id); err != nil {
+			return nil, err
+		}
+	} else {
+		ch = s.w.Register(id)
+	}
 
 	cctx, cancel := context.WithTimeout(ctx, s.Cfg.ReqTimeout())
 	defer cancel()
 
 	span := trace.SpanFromContext(ctx)
 	span.AddEvent("Send raft proposal")
-	err = s.r.Propose(cctx, data)
+	if dual {
+		err = s.proposeProlepsis(cctx, data, clientID, requestID)
+	} else {
+		err = s.r.Propose(cctx, data)
+	}
 	if err != nil {
 		proposalsFailed.Inc()
 		s.w.Trigger(id, nil) // GC wait

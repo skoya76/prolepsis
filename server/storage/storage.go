@@ -30,6 +30,12 @@ type Storage interface {
 	// Save function saves ents and state to the underlying stable storage.
 	// Save MUST block until st and ents are on stable storage.
 	Save(st *raftpb.HardState, ents []*raftpb.Entry) error
+	// SaveStageEntries saves stage entries and MUST block until they are on stable storage.
+	SaveStageEntries(entries []*raftpb.StageEntry) error
+	// DropStageEntries forgets the stage entries of terms up to term.
+	DropStageEntries(term uint64)
+	// StageEntries returns the saved stage entries.
+	StageEntries() []*raftpb.StageEntry
 	// SaveSnap function saves snapshot to the underlying stable storage.
 	SaveSnap(snap *raftpb.Snapshot) error
 	// Close closes the Storage and performs finalization.
@@ -92,6 +98,24 @@ func (st *storage) Save(s *raftpb.HardState, ents []*raftpb.Entry) error {
 	st.mux.RLock()
 	defer st.mux.RUnlock()
 	return st.w.Save(s, ents)
+}
+
+func (st *storage) SaveStageEntries(entries []*raftpb.StageEntry) error {
+	st.mux.RLock()
+	defer st.mux.RUnlock()
+	return st.w.SaveStageEntries(entries)
+}
+
+func (st *storage) DropStageEntries(term uint64) {
+	st.mux.RLock()
+	defer st.mux.RUnlock()
+	st.w.DropStageEntries(term)
+}
+
+func (st *storage) StageEntries() []*raftpb.StageEntry {
+	st.mux.RLock()
+	defer st.mux.RUnlock()
+	return st.w.StageEntries()
 }
 
 func (st *storage) Close() error {

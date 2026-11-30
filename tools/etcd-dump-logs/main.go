@@ -36,6 +36,7 @@ import (
 	"go.etcd.io/etcd/client/pkg/v3/types"
 	"go.etcd.io/etcd/pkg/v3/pbutil"
 	"go.etcd.io/etcd/server/v3/etcdserver/api/snap"
+	"go.etcd.io/etcd/server/v3/etcdserver/prolepsis"
 	"go.etcd.io/etcd/server/v3/storage/wal"
 	"go.etcd.io/etcd/server/v3/storage/wal/walpb"
 	"go.etcd.io/raft/v3/raftpb"
@@ -376,6 +377,9 @@ func listEntriesType(entrytype string, streamdecoder string, ents []*raftpb.Entr
 	cnt := 0
 
 	for _, e := range ents {
+		if e.GetType() == raftpb.EntryNormal {
+			e.Data, _, _, _ = prolepsis.Unwrap(e.Data)
+		}
 		passed := false
 		currtype := ""
 		for _, filter := range entryFilters {
