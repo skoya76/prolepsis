@@ -724,6 +724,9 @@ func (bwal *bootstrappedWAL) MemoryStorage() *raft.MemoryStorage {
 	if len(bwal.ents) != 0 {
 		s.Append(bwal.ents)
 	}
+	if err := s.AppendStageEntries(bwal.w.StageEntries()); err != nil {
+		bwal.lg.Panic("failed to restore stage entries", zap.Error(err))
+	}
 	return s
 }
 
