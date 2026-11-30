@@ -255,6 +255,9 @@ type EtcdServer struct {
 	authStore  auth.AuthStore
 	alarmStore atomic.Pointer[v3alarm.AlarmStore]
 
+	prolepsisMu      sync.Mutex
+	prolepsisResults map[uint64]prolepsisResult
+
 	stats  *stats.ServerStats
 	lstats *stats.LeaderStats
 
@@ -1053,6 +1056,7 @@ func (s *EtcdServer) applySnapshot(ep *etcdProgress, toApply *toApply) {
 	// by the old value.
 	s.consistIndex.SetBackend(newbe)
 	verifySnapshotIndex(toApply.snapshot, s.consistIndex.ConsistentIndex())
+	s.beHooks.Sessions.Load(newbe)
 
 	// always recover lessor before kv. When we recover the mvcc.KV it will reattach keys to its leases.
 	// If we recover mvcc.KV first, it will attach the keys to the wrong lessor before it recovers.
@@ -1967,7 +1971,7 @@ func (s *EtcdServer) applyEntryNormal(e *raftpb.Entry, shouldApplyV3 membership.
 		return
 	}
 
-	ar, id := apply.Apply(s.lg, e, s.uberApply, s.w, shouldApplyV3)
+	ar, id := s.applyNormal(e, shouldApplyV3)
 
 	// do not re-toApply applied entries.
 	if !shouldApplyV3 {
