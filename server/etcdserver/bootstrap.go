@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -544,7 +545,7 @@ func bootstrapRaftFromWAL(cfg config.ServerConfig, bwal *bootstrappedWAL) *boots
 }
 
 func raftConfig(cfg config.ServerConfig, id uint64, s *raft.MemoryStorage) *raft.Config {
-	return &raft.Config{
+	rc := &raft.Config{
 		ID:              id,
 		ElectionTick:    cfg.ElectionTicks,
 		HeartbeatTick:   1,
@@ -555,6 +556,19 @@ func raftConfig(cfg config.ServerConfig, id uint64, s *raft.MemoryStorage) *raft
 		PreVote:         cfg.PreVote,
 		Logger:          NewRaftLoggerZap(cfg.Logger.Named("raft")),
 	}
+	if cfg.Prolepsis {
+		cl, err := membership.NewClusterFromURLsMap(cfg.Logger, cfg.InitialClusterToken, cfg.InitialPeerURLsMap)
+		if err != nil {
+			cfg.Logger.Fatal("failed to read the initial cluster for Prolepsis", zap.Error(err))
+		}
+		ids := cl.MemberIDs()
+		if len(ids) == 0 {
+			cfg.Logger.Fatal("Prolepsis needs --initial-cluster")
+		}
+		slices.Sort(ids)
+		rc.ProleptorOf = func(term uint64) uint64 { return uint64(ids[(term-1)%uint64(len(ids))]) }
+	}
+	return rc
 }
 
 func (b *bootstrappedRaft) newRaftNode(ss *snap.Snapshotter, wal *wal.WAL, cl *membership.RaftCluster) *raftNode {

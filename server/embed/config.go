@@ -313,6 +313,10 @@ type Config struct {
 	// an election, thus minimizing disruptions.
 	PreVote bool `json:"pre-vote"`
 
+	// ExperimentalProlepsis enables the Prolepsis extension of Raft. It cannot be
+	// combined with pre-vote and supports no member changes.
+	ExperimentalProlepsis bool `json:"experimental-prolepsis"`
+
 	CORS map[string]struct{}
 
 	// HostWhitelist lists acceptable hostnames from HTTP client requests.
@@ -684,6 +688,7 @@ func (cfg *Config) AddFlags(fs *flag.FlagSet) {
 	fs.StringVar(&cfg.InitialClusterToken, "initial-cluster-token", cfg.InitialClusterToken, "Initial cluster token for the etcd cluster during bootstrap.")
 	fs.BoolVar(&cfg.StrictReconfigCheck, "strict-reconfig-check", cfg.StrictReconfigCheck, "Reject reconfiguration requests that would cause quorum loss.")
 
+	fs.BoolVar(&cfg.ExperimentalProlepsis, "experimental-prolepsis", cfg.ExperimentalProlepsis, "Enable the Prolepsis extension of Raft (requires --pre-vote=false).")
 	fs.BoolVar(&cfg.PreVote, "pre-vote", cfg.PreVote, "Enable the raft Pre-Vote algorithm to prevent disruption when a node that has been partitioned away rejoins the cluster.")
 
 	// security
@@ -940,6 +945,9 @@ func updateMinMaxVersions(info *transport.TLSInfo, min, max string) {
 
 // Validate ensures that '*embed.Config' fields are properly configured.
 func (cfg *Config) Validate() error {
+	if cfg.ExperimentalProlepsis && cfg.PreVote {
+		return errors.New("--experimental-prolepsis cannot be used with --pre-vote; set --pre-vote=false")
+	}
 	if err := cfg.setupLogging(); err != nil {
 		return err
 	}

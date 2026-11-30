@@ -152,6 +152,10 @@ type ServerConfig struct {
 	// PreVote is true to enable Raft Pre-Vote.
 	PreVote bool
 
+	// Prolepsis is true to enable the Prolepsis extension of Raft. The proleptor
+	// of a term is chosen round-robin from the members of the initial cluster.
+	Prolepsis bool
+
 	// SocketOpts are socket options passed to listener config.
 	SocketOpts transport.SocketOpts
 
