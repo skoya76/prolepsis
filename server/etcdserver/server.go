@@ -1746,6 +1746,11 @@ func (s *EtcdServer) AppliedIndex() uint64 { return s.getAppliedIndex() }
 
 func (s *EtcdServer) Term() uint64 { return s.getTerm() }
 
+// NextProleptor returns the proleptor of the current nomination, or 0.
+func (s *EtcdServer) NextProleptor() types.ID {
+	return types.ID(s.r.Node.Status().NextProleptor)
+}
+
 type confChangeResponse struct {
 	membs        []*membership.Member
 	raftAdvanceC <-chan struct{}

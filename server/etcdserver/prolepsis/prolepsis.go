@@ -26,8 +26,13 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-// MetadataKey is the gRPC metadata key of a request identity, "clientID:requestID".
-const MetadataKey = "prolepsis-request"
+const (
+	// MetadataKey is the gRPC metadata key of a request identity, "clientID:requestID".
+	MetadataKey = "prolepsis-request"
+	// ProleptorKey is the key of the response header of Status that names the
+	// proleptor of the current nomination, as a member ID in hex.
+	ProleptorKey = "prolepsis-proleptor"
+)
 
 // magic starts a wrapped entry. A marshalled request never starts with 0x00
 // (field number 0 is not a valid protobuf tag).
