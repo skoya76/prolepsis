@@ -150,6 +150,8 @@ func visitEntryData(entryType raftpb.EntryType, data []byte, visitor Visitor) er
 		}
 		msg = proto.MessageReflect(&confChange)
 		return visitor(msg.Descriptor().FullName(), &version.V3_4)
+	case raftpb.EntryNomination:
+		return nil
 	default:
 		panic("unhandled")
 	}

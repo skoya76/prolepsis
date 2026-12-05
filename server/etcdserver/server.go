@@ -1933,6 +1933,11 @@ func (s *EtcdServer) apply(
 			shouldStop = shouldStop || removedSelf
 			s.w.Trigger(cc.GetId(), &confChangeResponse{s.cluster.Members(), raftAdvancedC, err})
 
+		case raftpb.EntryNomination:
+			// Raft reads the nominations of proleptors itself.
+			s.setAppliedIndex(e.GetIndex())
+			s.setTerm(e.GetTerm())
+
 		default:
 			lg := s.Logger()
 			lg.Panic(
