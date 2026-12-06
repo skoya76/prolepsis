@@ -16,6 +16,7 @@ package v3rpc
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -31,6 +32,7 @@ import (
 	"go.etcd.io/etcd/client/pkg/v3/types"
 	"go.etcd.io/etcd/server/v3/etcdserver"
 	"go.etcd.io/etcd/server/v3/etcdserver/api"
+	"go.etcd.io/etcd/server/v3/etcdserver/prolepsis"
 	"go.etcd.io/raft/v3"
 )
 
@@ -68,6 +70,14 @@ func newUnaryInterceptor(s *etcdserver.EtcdServer) grpc.UnaryServerInterceptor {
 			if ks := md[rpctypes.MetadataRequireLeaderKey]; len(ks) > 0 && ks[0] == rpctypes.MetadataHasLeader {
 				if s.Leader() == types.ID(raft.None) {
 					return nil, rpctypes.ErrGRPCNoLeader
+				}
+			}
+
+			// Tell a Prolepsis client the proleptor that the leader has nominated, so that
+			// it sends its next requests to the new nominee as soon as the leader changes it.
+			if len(md.Get(prolepsis.MetadataKey)) > 0 && s.Leader() == s.MemberID() {
+				if p := s.NextProleptor(); p != 0 {
+					_ = grpc.SetHeader(ctx, metadata.Pairs(prolepsis.ProleptorKey, strconv.FormatUint(uint64(p), 16)))
 				}
 			}
 		}
