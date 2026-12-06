@@ -79,4 +79,4 @@ replace (
 	go.etcd.io/etcd/pkg/v3 => ../pkg
 )
 
-replace go.etcd.io/raft/v3 => github.com/skoya76/prolepsis-raft/v3 v3.0.0-20261206121333-f41b034c19c3
+replace go.etcd.io/raft/v3 => github.com/skoya76/prolepsis-raft/v3 v3.0.0-20261206123404-869123bde8a7

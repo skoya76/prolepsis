@@ -91,4 +91,4 @@ require (
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
-replace go.etcd.io/raft/v3 => github.com/skoya76/prolepsis-raft/v3 v3.0.0-20261206121333-f41b034c19c3
+replace go.etcd.io/raft/v3 => github.com/skoya76/prolepsis-raft/v3 v3.0.0-20261206123404-869123bde8a7
