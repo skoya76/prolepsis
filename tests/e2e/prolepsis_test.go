@@ -20,12 +20,15 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -33,7 +36,10 @@ import (
 	"go.etcd.io/etcd/tests/v3/framework/e2e"
 )
 
-const prolepsisRequestKey = "prolepsis-request"
+const (
+	prolepsisRequestKey   = "prolepsis-request"
+	prolepsisProleptorKey = "prolepsis-proleptor"
+)
 
 func newProlepsisCluster(t *testing.T, size int) *e2e.EtcdProcessCluster {
 	t.Helper()
@@ -64,22 +70,6 @@ func newPlainClient(t *testing.T, endpoints ...string) *clientv3.Client {
 	return cli
 }
 
-// memberIDs returns the sorted ids of all members; every member must be running.
-func memberIDs(t *testing.T, epc *e2e.EtcdProcessCluster) []uint64 {
-	t.Helper()
-	var ids []uint64
-	for _, ep := range epc.EndpointsGRPC() {
-		cli := newPlainClient(t, ep)
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		resp, err := cli.Status(ctx, ep)
-		cancel()
-		require.NoError(t, err)
-		ids = append(ids, resp.Header.GetMemberId())
-	}
-	slices.Sort(ids)
-	return ids
-}
-
 // leaderOf returns the index of the leader and its term, asking the running members only.
 func leaderOf(t *testing.T, epc *e2e.EtcdProcessCluster, down ...int) (idx int, term uint64) {
 	t.Helper()
@@ -100,9 +90,46 @@ func leaderOf(t *testing.T, epc *e2e.EtcdProcessCluster, down ...int) (idx int, 
 	return 0, 0
 }
 
+// nomineeOf returns the proleptor that the leader at index i has nominated, as its Status reports.
+func nomineeOf(t *testing.T, epc *e2e.EtcdProcessCluster, i int) uint64 {
+	t.Helper()
+	ep := epc.EndpointsGRPC()[i]
+	var named atomic.Value
+	record := func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		var md metadata.MD
+		err := invoker(ctx, method, req, reply, cc, append(opts, grpc.Header(&md))...)
+		if v := md.Get(prolepsisProleptorKey); err == nil && len(v) > 0 {
+			named.Store(v[0])
+		}
+		return err
+	}
+	cli, err := clientv3.New(clientv3.Config{
+		Endpoints:   []string{ep},
+		DialTimeout: 5 * time.Second,
+		DialOptions: []grpc.DialOption{grpc.WithChainUnaryInterceptor(record)},
+	})
+	require.NoError(t, err)
+	defer cli.Close()
+	var id uint64
+	require.Eventuallyf(t, func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		if _, serr := cli.Status(ctx, ep); serr != nil {
+			return false
+		}
+		v, ok := named.Load().(string)
+		if !ok {
+			return false
+		}
+		id, err = strconv.ParseUint(v, 16, 64)
+		return err == nil
+	}, 10*time.Second, 200*time.Millisecond, "the leader has no committed nomination")
+	return id
+}
+
 // requireFastPath checks that the leader after a failure is the proleptor that the old leader
-// nominated, the next member after it in the order of IDs.
-func requireFastPath(t *testing.T, epc *e2e.EtcdProcessCluster, ids []uint64, oldLeader, term uint64, down ...int) {
+// had nominated.
+func requireFastPath(t *testing.T, epc *e2e.EtcdProcessCluster, nominee, term uint64, down ...int) {
 	t.Helper()
 	var idx int
 	var newTerm uint64
@@ -128,8 +155,7 @@ func requireFastPath(t *testing.T, epc *e2e.EtcdProcessCluster, ids []uint64, ol
 		return false
 	}, 15*time.Second, 200*time.Millisecond, "no leader after the failure")
 	require.Greater(t, newTerm, term)
-	next := ids[(slices.Index(ids, oldLeader)+1)%len(ids)]
-	require.Equalf(t, next, memberID(t, epc, idx), "the leader is not the proleptor that the old leader nominated")
+	require.Equalf(t, nominee, memberID(t, epc, idx), "the leader is not the proleptor that the old leader nominated")
 }
 
 func memberID(t *testing.T, epc *e2e.EtcdProcessCluster, i int) uint64 {
@@ -220,9 +246,8 @@ func revisionOf(t *testing.T, ep string) int64 {
 
 func TestProlepsisLeaderCrashAndRejoin(t *testing.T) {
 	epc := newProlepsisCluster(t, 3)
-	ids := memberIDs(t, epc)
 	leader, term := leaderOf(t, epc)
-	leaderID := memberID(t, epc, leader)
+	nominee := nomineeOf(t, epc, leader)
 
 	w := startWriters(t, epc.EndpointsGRPC(), 4, "/w")
 	time.Sleep(1500 * time.Millisecond)
@@ -231,7 +256,7 @@ func TestProlepsisLeaderCrashAndRejoin(t *testing.T) {
 	acked := w.finish()
 	require.NotEmpty(t, acked)
 
-	requireFastPath(t, epc, ids, leaderID, term, leader)
+	requireFastPath(t, epc, nominee, term, leader)
 	requireOnceEverywhere(t, epc, acked, leader)
 
 	// The crashed leader restarts, catches up and holds the same data.
@@ -241,9 +266,8 @@ func TestProlepsisLeaderCrashAndRejoin(t *testing.T) {
 
 func TestProlepsisLeaderAndNextProleptorCrash(t *testing.T) {
 	epc := newProlepsisCluster(t, 5)
-	ids := memberIDs(t, epc)
 	leader, _ := leaderOf(t, epc)
-	nominee := ids[(slices.Index(ids, memberID(t, epc, leader))+1)%len(ids)]
+	nominee := nomineeOf(t, epc, leader)
 	victims := []int{leader}
 	for i := range epc.Procs {
 		if i != leader && memberID(t, epc, i) == nominee {
@@ -265,9 +289,8 @@ func TestProlepsisLeaderAndNextProleptorCrash(t *testing.T) {
 
 func TestProlepsisLeaderPause(t *testing.T) {
 	epc := newProlepsisCluster(t, 3)
-	ids := memberIDs(t, epc)
 	leader, term := leaderOf(t, epc)
-	leaderID := memberID(t, epc, leader)
+	nominee := nomineeOf(t, epc, leader)
 
 	w := startWriters(t, epc.EndpointsGRPC(), 4, "/w")
 	time.Sleep(1500 * time.Millisecond)
@@ -279,7 +302,7 @@ func TestProlepsisLeaderPause(t *testing.T) {
 		}
 	}()
 	time.Sleep(5 * time.Second) // longer than the election timeout, so another member takes over
-	requireFastPath(t, epc, ids, leaderID, term, leader)
+	requireFastPath(t, epc, nominee, term, leader)
 	require.NoError(t, epc.Procs[leader].Resume())
 	resumed = true
 	time.Sleep(3 * time.Second)
