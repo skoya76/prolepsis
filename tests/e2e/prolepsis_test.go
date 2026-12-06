@@ -100,8 +100,9 @@ func leaderOf(t *testing.T, epc *e2e.EtcdProcessCluster, down ...int) (idx int, 
 	return 0, 0
 }
 
-// requireFastPath checks that the leader after a failure is the proleptor of its term.
-func requireFastPath(t *testing.T, epc *e2e.EtcdProcessCluster, ids []uint64, term uint64, down ...int) {
+// requireFastPath checks that the leader after a failure is the proleptor that the old leader
+// nominated, the next member after it in the order of IDs.
+func requireFastPath(t *testing.T, epc *e2e.EtcdProcessCluster, ids []uint64, oldLeader, term uint64, down ...int) {
 	t.Helper()
 	var idx int
 	var newTerm uint64
@@ -127,7 +128,8 @@ func requireFastPath(t *testing.T, epc *e2e.EtcdProcessCluster, ids []uint64, te
 		return false
 	}, 15*time.Second, 200*time.Millisecond, "no leader after the failure")
 	require.Greater(t, newTerm, term)
-	require.Equal(t, ids[(newTerm-1)%uint64(len(ids))], memberID(t, epc, idx), "the leader is not the proleptor of its term")
+	next := ids[(slices.Index(ids, oldLeader)+1)%len(ids)]
+	require.Equalf(t, next, memberID(t, epc, idx), "the leader is not the proleptor that the old leader nominated")
 }
 
 func memberID(t *testing.T, epc *e2e.EtcdProcessCluster, i int) uint64 {
@@ -220,6 +222,7 @@ func TestProlepsisLeaderCrashAndRejoin(t *testing.T) {
 	epc := newProlepsisCluster(t, 3)
 	ids := memberIDs(t, epc)
 	leader, term := leaderOf(t, epc)
+	leaderID := memberID(t, epc, leader)
 
 	w := startWriters(t, epc.EndpointsGRPC(), 4, "/w")
 	time.Sleep(1500 * time.Millisecond)
@@ -228,7 +231,7 @@ func TestProlepsisLeaderCrashAndRejoin(t *testing.T) {
 	acked := w.finish()
 	require.NotEmpty(t, acked)
 
-	requireFastPath(t, epc, ids, term, leader)
+	requireFastPath(t, epc, ids, leaderID, term, leader)
 	requireOnceEverywhere(t, epc, acked, leader)
 
 	// The crashed leader restarts, catches up and holds the same data.
@@ -239,15 +242,13 @@ func TestProlepsisLeaderCrashAndRejoin(t *testing.T) {
 func TestProlepsisLeaderAndNextProleptorCrash(t *testing.T) {
 	epc := newProlepsisCluster(t, 5)
 	ids := memberIDs(t, epc)
-	leader, term := leaderOf(t, epc)
+	leader, _ := leaderOf(t, epc)
+	nominee := ids[(slices.Index(ids, memberID(t, epc, leader))+1)%len(ids)]
 	victims := []int{leader}
 	for i := range epc.Procs {
-		if i != leader && memberID(t, epc, i) == ids[term%uint64(len(ids))] {
+		if i != leader && memberID(t, epc, i) == nominee {
 			victims = append(victims, i)
 		}
-	}
-	if len(victims) == 1 { // the leader is the proleptor of the next term; take down a follower too
-		victims = append(victims, (leader+1)%len(epc.Procs))
 	}
 
 	w := startWriters(t, epc.EndpointsGRPC(), 4, "/w")
@@ -266,6 +267,7 @@ func TestProlepsisLeaderPause(t *testing.T) {
 	epc := newProlepsisCluster(t, 3)
 	ids := memberIDs(t, epc)
 	leader, term := leaderOf(t, epc)
+	leaderID := memberID(t, epc, leader)
 
 	w := startWriters(t, epc.EndpointsGRPC(), 4, "/w")
 	time.Sleep(1500 * time.Millisecond)
@@ -277,7 +279,7 @@ func TestProlepsisLeaderPause(t *testing.T) {
 		}
 	}()
 	time.Sleep(5 * time.Second) // longer than the election timeout, so another member takes over
-	requireFastPath(t, epc, ids, term, leader)
+	requireFastPath(t, epc, ids, leaderID, term, leader)
 	require.NoError(t, epc.Procs[leader].Resume())
 	resumed = true
 	time.Sleep(3 * time.Second)

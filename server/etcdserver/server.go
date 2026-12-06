@@ -1746,6 +1746,11 @@ func (s *EtcdServer) AppliedIndex() uint64 { return s.getAppliedIndex() }
 
 func (s *EtcdServer) Term() uint64 { return s.getTerm() }
 
+// NextProleptor returns the proleptor of the current nomination, or 0.
+func (s *EtcdServer) NextProleptor() types.ID {
+	return types.ID(s.r.Node.Status().NextProleptor)
+}
+
 type confChangeResponse struct {
 	membs        []*membership.Member
 	raftAdvanceC <-chan struct{}
@@ -1932,6 +1937,11 @@ func (s *EtcdServer) apply(
 			s.setTerm(e.GetTerm())
 			shouldStop = shouldStop || removedSelf
 			s.w.Trigger(cc.GetId(), &confChangeResponse{s.cluster.Members(), raftAdvancedC, err})
+
+		case raftpb.EntryNomination:
+			// Raft reads the nominations of proleptors itself.
+			s.setAppliedIndex(e.GetIndex())
+			s.setTerm(e.GetTerm())
 
 		default:
 			lg := s.Logger()

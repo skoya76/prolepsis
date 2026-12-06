@@ -19,18 +19,23 @@ import (
 	"crypto/sha256"
 	errorspkg "errors"
 	"io"
+	"strconv"
 	"time"
 
 	"github.com/dustin/go-humanize"
 	"go.uber.org/zap"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 
 	pb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	"go.etcd.io/etcd/api/v3/version"
+	"go.etcd.io/etcd/client/pkg/v3/types"
 	"go.etcd.io/etcd/server/v3/config"
 	"go.etcd.io/etcd/server/v3/etcdserver"
 	"go.etcd.io/etcd/server/v3/etcdserver/apply"
 	"go.etcd.io/etcd/server/v3/etcdserver/errors"
+	"go.etcd.io/etcd/server/v3/etcdserver/prolepsis"
 	serverversion "go.etcd.io/etcd/server/v3/etcdserver/version"
 	"go.etcd.io/etcd/server/v3/storage"
 	"go.etcd.io/etcd/server/v3/storage/backend"
@@ -273,6 +278,11 @@ func (ms *maintenanceServer) Status(ctx context.Context, ar *pb.StatusRequest) (
 		IsLearner:        ms.cs.IsLearner(),
 		DbSizeQuota:      ms.cg.Config().QuotaBackendBytes,
 		DowngradeInfo:    &pb.DowngradeInfo{Enabled: false},
+	}
+	if g, ok := ms.rg.(interface{ NextProleptor() types.ID }); ok {
+		if p := g.NextProleptor(); p != 0 {
+			_ = grpc.SetHeader(ctx, metadata.Pairs(prolepsis.ProleptorKey, strconv.FormatUint(uint64(p), 16)))
+		}
 	}
 	if resp.DbSizeQuota == 0 {
 		resp.DbSizeQuota = storage.DefaultQuotaBytes

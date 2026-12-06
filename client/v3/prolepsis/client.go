@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -34,6 +35,7 @@ import (
 
 const (
 	metadataKey    = "prolepsis-request"
+	proleptorKey   = "prolepsis-proleptor"
 	attemptTimeout = time.Second
 	statusTimeout  = 500 * time.Millisecond
 	retryBackoff   = 100 * time.Millisecond
@@ -48,6 +50,8 @@ type Client struct {
 	reqMu     sync.Mutex // one outstanding request
 	requestID uint64
 
+	proleptors sync.Map // endpoint -> the proleptor that its latest Status named, in hex
+
 	mu      sync.Mutex
 	targets []string // the leader and the next proleptor, nil if unknown
 }
@@ -58,6 +62,7 @@ func New(cfg clientv3.Config) (*Client, error) {
 	for _, ep := range cfg.Endpoints {
 		ecfg := cfg
 		ecfg.Endpoints = []string{ep}
+		ecfg.DialOptions = append(slices.Clone(cfg.DialOptions), grpc.WithChainUnaryInterceptor(c.recordProleptor(ep)))
 		cli, err := clientv3.New(ecfg)
 		if err != nil {
 			c.Close()
@@ -66,6 +71,18 @@ func New(cfg clientv3.Config) (*Client, error) {
 		c.clients[ep] = cli
 	}
 	return c, nil
+}
+
+// recordProleptor remembers the proleptor that a Status response of ep names.
+func (c *Client) recordProleptor(ep string) grpc.UnaryClientInterceptor {
+	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+		var md metadata.MD
+		err := invoker(ctx, method, req, reply, cc, append(opts, grpc.Header(&md))...)
+		if v := md.Get(proleptorKey); err == nil && len(v) > 0 {
+			c.proleptors.Store(ep, v[0])
+		}
+		return err
+	}
 }
 
 // Close closes the connections to all endpoints.
@@ -145,9 +162,8 @@ func (c *Client) send(ctx context.Context, op clientv3.Op) (clientv3.OpResponse,
 	return clientv3.OpResponse{}, err
 }
 
-// findTargets returns the endpoints of the leader and of the next proleptor.
-// The proleptor of term t is the ((t-1) mod n)-th of the n sorted member ids.
-// Without a leader, it returns the proleptors of this term and the next.
+// findTargets returns the endpoints of the leader and of the proleptor that the
+// leader nominated.
 func (c *Client) findTargets(ctx context.Context) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -155,11 +171,12 @@ func (c *Client) findTargets(ctx context.Context) []string {
 		return c.targets
 	}
 	var (
-		wg           sync.WaitGroup
-		smu          sync.Mutex
-		endpointOf   = map[uint64]string{}
-		leader, term uint64
-		ids          []uint64
+		wg         sync.WaitGroup
+		smu        sync.Mutex
+		endpointOf = map[uint64]string{}
+		leader     uint64
+		term       uint64
+		from       string // the endpoint of the latest term
 	)
 	for _, ep := range c.endpoints {
 		wg.Go(func() {
@@ -169,31 +186,21 @@ func (c *Client) findTargets(ctx context.Context) []string {
 			if err != nil {
 				return
 			}
-			ml, err := c.clients[ep].MemberList(sctx, clientv3.WithSerializable())
 			smu.Lock()
 			defer smu.Unlock()
 			endpointOf[st.Header.MemberId] = ep
 			if st.RaftTerm > term || st.RaftTerm == term && st.Leader != 0 {
-				leader, term = st.Leader, st.RaftTerm
-			}
-			if err == nil && ids == nil {
-				for _, m := range ml.Members {
-					ids = append(ids, m.ID)
-				}
-				slices.Sort(ids)
+				leader, term, from = st.Leader, st.RaftTerm, ep
 			}
 		})
 	}
 	wg.Wait()
-	if len(ids) == 0 {
-		return nil
-	}
-	want := []uint64{leader, ids[term%uint64(len(ids))]}
-	if leader == 0 {
-		want[0] = ids[(term+uint64(len(ids))-1)%uint64(len(ids))]
+	var proleptor uint64
+	if v, ok := c.proleptors.Load(from); ok {
+		proleptor, _ = strconv.ParseUint(v.(string), 16, 64)
 	}
 	var targets []string
-	for _, id := range want {
+	for _, id := range []uint64{leader, proleptor} {
 		if ep, ok := endpointOf[id]; ok && !slices.Contains(targets, ep) {
 			targets = append(targets, ep)
 		}
