@@ -24,14 +24,8 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/metadata"
-)
 
-const (
-	// MetadataKey is the gRPC metadata key of a request identity, "clientID:requestID".
-	MetadataKey = "prolepsis-request"
-	// ProleptorKey is the key of the response header of Status that names the
-	// proleptor of the current nomination, as a member ID in hex.
-	ProleptorKey = "prolepsis-proleptor"
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 )
 
 // magic starts a wrapped entry. A marshalled request never starts with 0x00
@@ -42,7 +36,7 @@ const headerLen = 4 + 8 + 8
 
 // FromContext returns the request identity in the incoming gRPC metadata.
 func FromContext(ctx context.Context) (clientID, requestID uint64, ok bool) {
-	vs := metadata.ValueFromIncomingContext(ctx, MetadataKey)
+	vs := metadata.ValueFromIncomingContext(ctx, rpctypes.MetadataProlepsisRequestKey)
 	if len(vs) != 1 {
 		return 0, 0, false
 	}

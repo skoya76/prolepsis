@@ -196,6 +196,7 @@ func (r *raftNode) start(rh *raftReadyHandler) {
 					}
 
 					rh.updateLead(rd.SoftState.Lead)
+					rh.updateNextProleptor(rd.SoftState.NextProleptor)
 					islead = rd.RaftState == raft.StateLeader
 					if islead {
 						isLeader.Set(1)

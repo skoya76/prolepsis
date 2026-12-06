@@ -225,9 +225,10 @@ func TestConfigChangeBlocksApply(t *testing.T) {
 	srv := &EtcdServer{lgMu: new(sync.RWMutex), lg: zaptest.NewLogger(t), r: *r}
 
 	srv.r.start(&raftReadyHandler{
-		getLead:          func() uint64 { return 0 },
-		updateLead:       func(uint64) {},
-		updateLeadership: func(bool) {},
+		getLead:             func() uint64 { return 0 },
+		updateLead:          func(uint64) {},
+		updateNextProleptor: func(uint64) {},
+		updateLeadership:    func(bool) {},
 	})
 	defer srv.r.stop()
 
