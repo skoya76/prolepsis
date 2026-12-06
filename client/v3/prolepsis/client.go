@@ -24,6 +24,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,8 +53,9 @@ type Client struct {
 
 	proleptors sync.Map // endpoint -> the proleptor that its latest Status named, in hex
 
-	mu      sync.Mutex
-	targets []string // the leader and the next proleptor, nil if unknown
+	mu         sync.Mutex
+	targets    []string          // the leader and the next proleptor, nil if unknown
+	endpointOf map[uint64]string // the endpoint of each member, from the latest lookup
 }
 
 // New creates a Client with one connection per endpoint in cfg.
@@ -80,8 +82,32 @@ func (c *Client) recordProleptor(ep string) grpc.UnaryClientInterceptor {
 		err := invoker(ctx, method, req, reply, cc, append(opts, grpc.Header(&md))...)
 		if v := md.Get(proleptorKey); err == nil && len(v) > 0 {
 			c.proleptors.Store(ep, v[0])
+			// The lookup of the targets calls Status while it holds c.mu, so only the
+			// responses to writes can change the targets here.
+			if !strings.HasSuffix(method, "/Status") {
+				c.followProleptor(ep, v[0])
+			}
 		}
 		return err
+	}
+}
+
+// followProleptor sends the next requests to the proleptor that the leader at ep
+// names in a response, when it is not the one that the client sends to.
+func (c *Client) followProleptor(ep, hex string) {
+	id, err := strconv.ParseUint(hex, 16, 64)
+	if err != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	proleptor, ok := c.endpointOf[id]
+	if !ok || len(c.targets) == 0 || c.targets[0] != ep {
+		return
+	}
+	c.targets = []string{ep}
+	if proleptor != ep {
+		c.targets = append(c.targets, proleptor)
 	}
 }
 
@@ -206,5 +232,6 @@ func (c *Client) findTargets(ctx context.Context) []string {
 		}
 	}
 	c.targets = targets
+	c.endpointOf = endpointOf
 	return targets
 }
