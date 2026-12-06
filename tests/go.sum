@@ -100,8 +100,8 @@ github.com/russross/blackfriday/v2 v2.1.0/go.mod h1:+Rmxgy9KzJVeS9/2gXHxylqXiyQD
 github.com/sirupsen/logrus v1.8.1/go.mod h1:yWOB1SBYBC5VeMP7gHvWumXLIWorT60ONWic61uBYv0=
 github.com/sirupsen/logrus v1.9.4 h1:TsZE7l11zFCLZnZ+teH4Umoq5BhEIfIzfRDZ1Uzql2w=
 github.com/sirupsen/logrus v1.9.4/go.mod h1:ftWc9WdOfJ0a92nsE2jF5u5ZwH8Bv2zdeOC42RjbV2g=
-github.com/skoya76/prolepsis-raft/v3 v3.0.0-20261205142657-4cc3389cd26f h1:z/0hLqE4y86mtNrQkm7nM47IAvrEMDH6YxZn3/vj9Ic=
-github.com/skoya76/prolepsis-raft/v3 v3.0.0-20261205142657-4cc3389cd26f/go.mod h1:tVwaQhldoo74rzTITY+89YWWq1vGk87GWrD6PT5fWqU=
+github.com/skoya76/prolepsis-raft/v3 v3.0.0-20261206121333-f41b034c19c3 h1:Due2pJ6fEAHqdUv+bVwYMAQVqru08/X8q9XU3WwTCzo=
+github.com/skoya76/prolepsis-raft/v3 v3.0.0-20261206121333-f41b034c19c3/go.mod h1:tVwaQhldoo74rzTITY+89YWWq1vGk87GWrD6PT5fWqU=
 github.com/soheilhy/cmux v0.1.5 h1:jjzc5WVemNEDTLwv9tlmemhC73tI08BNOIGwBOo10Js=
 github.com/soheilhy/cmux v0.1.5/go.mod h1:T7TcVDs9LWfQgPlPsdngu6I6QIoyIFZDDC6sNE1GqG0=
 github.com/spf13/cobra v1.10.2 h1:DMTTonx5m65Ic0GOoRY2c16WCbHxOOw6xxezuLaBpcU=
