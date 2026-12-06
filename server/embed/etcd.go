@@ -159,9 +159,9 @@ func StartEtcd(inCfg *Config) (e *Etcd, err error) {
 		urlsmap types.URLsMap
 		token   string
 	)
-	memberInitialized := isMemberInitialized(cfg)
-	// Prolepsis derives the proleptors from the initial cluster, even on restart.
-	if !memberInitialized || cfg.ExperimentalProlepsis {
+	memberInitialized := true
+	if !isMemberInitialized(cfg) {
+		memberInitialized = false
 		urlsmap, token, err = cfg.PeerURLsMapAndToken("etcd")
 		if err != nil {
 			return e, fmt.Errorf("error setting up initial cluster: %w", err)
