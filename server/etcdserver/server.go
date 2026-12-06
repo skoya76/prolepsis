@@ -211,6 +211,7 @@ type EtcdServer struct {
 	appliedIndex      atomic.Uint64
 	committedIndex    atomic.Uint64
 	term              atomic.Uint64
+	nextProleptor     atomic.Uint64
 	lead              atomic.Uint64
 
 	consistIndex cindex.ConsistentIndexer // consistIndex is used to get/set/save consistentIndex
@@ -751,6 +752,7 @@ type etcdProgress struct {
 type raftReadyHandler struct {
 	getLead              func() (lead uint64)
 	updateLead           func(lead uint64)
+	updateNextProleptor  func(proleptor uint64)
 	updateLeadership     func(newLeader bool)
 	updateCommittedIndex func(uint64)
 }
@@ -767,8 +769,9 @@ func (s *EtcdServer) run() {
 	sched := schedule.NewFIFOScheduler(lg)
 
 	rh := &raftReadyHandler{
-		getLead:    func() (lead uint64) { return s.getLead() },
-		updateLead: func(lead uint64) { s.setLead(lead) },
+		getLead:             func() (lead uint64) { return s.getLead() },
+		updateLead:          func(lead uint64) { s.setLead(lead) },
+		updateNextProleptor: func(proleptor uint64) { s.nextProleptor.Store(proleptor) },
 		updateLeadership: func(newLeader bool) {
 			if !s.isLeader() {
 				if s.lessor != nil {
@@ -1747,9 +1750,7 @@ func (s *EtcdServer) AppliedIndex() uint64 { return s.getAppliedIndex() }
 func (s *EtcdServer) Term() uint64 { return s.getTerm() }
 
 // NextProleptor returns the proleptor of the current nomination, or 0.
-func (s *EtcdServer) NextProleptor() types.ID {
-	return types.ID(s.r.Node.Status().NextProleptor)
-}
+func (s *EtcdServer) NextProleptor() types.ID { return types.ID(s.nextProleptor.Load()) }
 
 type confChangeResponse struct {
 	membs        []*membership.Member

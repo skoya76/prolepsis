@@ -31,14 +31,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 	"go.etcd.io/etcd/client/v3/prolepsis"
 	"go.etcd.io/etcd/tests/v3/framework/e2e"
-)
-
-const (
-	prolepsisRequestKey   = "prolepsis-request"
-	prolepsisProleptorKey = "prolepsis-proleptor"
 )
 
 func newProlepsisCluster(t *testing.T, size int) *e2e.EtcdProcessCluster {
@@ -98,7 +94,7 @@ func nomineeOf(t *testing.T, epc *e2e.EtcdProcessCluster, i int) uint64 {
 	record := func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 		var md metadata.MD
 		err := invoker(ctx, method, req, reply, cc, append(opts, grpc.Header(&md))...)
-		if v := md.Get(prolepsisProleptorKey); err == nil && len(v) > 0 {
+		if v := md.Get(rpctypes.MetadataProleptorKey); err == nil && len(v) > 0 {
 			named.Store(v[0])
 		}
 		return err
@@ -517,7 +513,7 @@ func TestProlepsisDuplicateRequestRunsOnce(t *testing.T) {
 		cli := newPlainClient(t, ep)
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
-		return op(metadata.AppendToOutgoingContext(ctx, prolepsisRequestKey, id), cli)
+		return op(metadata.AppendToOutgoingContext(ctx, rpctypes.MetadataProlepsisRequestKey, id), cli)
 	}
 	put := func(ctx context.Context, cli *clientv3.Client) error {
 		_, err := cli.Put(ctx, "/dup", "v")
@@ -566,7 +562,7 @@ func TestProlepsisDuplicateTxnAfterRestart(t *testing.T) {
 		cli := newPlainClient(t, ep)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		ctx = metadata.AppendToOutgoingContext(ctx, prolepsisRequestKey, "737373:1")
+		ctx = metadata.AppendToOutgoingContext(ctx, rpctypes.MetadataProlepsisRequestKey, "737373:1")
 		_, err := cli.Txn(ctx).
 			If(clientv3.Compare(clientv3.CreateRevision("/txn"), "=", 0)).
 			Then(clientv3.OpPut("/txn", "v")).Commit()

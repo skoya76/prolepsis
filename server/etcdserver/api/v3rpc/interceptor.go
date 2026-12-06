@@ -32,13 +32,13 @@ import (
 	"go.etcd.io/etcd/client/pkg/v3/types"
 	"go.etcd.io/etcd/server/v3/etcdserver"
 	"go.etcd.io/etcd/server/v3/etcdserver/api"
-	"go.etcd.io/etcd/server/v3/etcdserver/prolepsis"
 	"go.etcd.io/raft/v3"
 )
 
 const (
 	maxNoLeaderCnt = 3
 	snapshotMethod = "/etcdserverpb.Maintenance/Snapshot"
+	statusMethod   = "/etcdserverpb.Maintenance/Status"
 )
 
 type streamsMap struct {
@@ -75,9 +75,10 @@ func newUnaryInterceptor(s *etcdserver.EtcdServer) grpc.UnaryServerInterceptor {
 
 			// Tell a Prolepsis client the proleptor that the leader has nominated, so that
 			// it sends its next requests to the new nominee as soon as the leader changes it.
-			if len(md.Get(prolepsis.MetadataKey)) > 0 && s.Leader() == s.MemberID() {
-				if p := s.NextProleptor(); p != 0 {
-					_ = grpc.SetHeader(ctx, metadata.Pairs(prolepsis.ProleptorKey, strconv.FormatUint(uint64(p), 16)))
+			if s.Cfg.Prolepsis {
+				isWrite := len(md.Get(rpctypes.MetadataProlepsisRequestKey)) > 0 && s.Leader() == s.MemberID()
+				if p := s.NextProleptor(); p != 0 && (isWrite || info.FullMethod == statusMethod) {
+					_ = grpc.SetHeader(ctx, metadata.Pairs(rpctypes.MetadataProleptorKey, strconv.FormatUint(uint64(p), 16)))
 				}
 			}
 		}

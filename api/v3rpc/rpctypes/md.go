@@ -19,4 +19,11 @@ var (
 	MetadataHasLeader        = "true"
 
 	MetadataClientAPIVersionKey = "client-api-version"
+
+	// MetadataProlepsisRequestKey is the metadata key of a Prolepsis request identity,
+	// "clientID:requestID".
+	MetadataProlepsisRequestKey = "prolepsis-request"
+	// MetadataProleptorKey is the response header key that names the proleptor of the
+	// current nomination, as a member ID in hex.
+	MetadataProleptorKey = "prolepsis-proleptor"
 )

@@ -31,12 +31,11 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
+	"go.etcd.io/etcd/api/v3/v3rpc/rpctypes"
 	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
 const (
-	metadataKey    = "prolepsis-request"
-	proleptorKey   = "prolepsis-proleptor"
 	attemptTimeout = time.Second
 	statusTimeout  = 500 * time.Millisecond
 	retryBackoff   = 100 * time.Millisecond
@@ -80,7 +79,7 @@ func (c *Client) recordProleptor(ep string) grpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 		var md metadata.MD
 		err := invoker(ctx, method, req, reply, cc, append(opts, grpc.Header(&md))...)
-		if v := md.Get(proleptorKey); err == nil && len(v) > 0 {
+		if v := md.Get(rpctypes.MetadataProleptorKey); err == nil && len(v) > 0 {
 			c.proleptors.Store(ep, v[0])
 			// The lookup of the targets calls Status while it holds c.mu, so only the
 			// responses to writes can change the targets here.
@@ -141,7 +140,7 @@ func (c *Client) Do(ctx context.Context, op clientv3.Op) (clientv3.OpResponse, e
 	c.reqMu.Lock()
 	defer c.reqMu.Unlock()
 	c.requestID++
-	mctx := metadata.AppendToOutgoingContext(ctx, metadataKey,
+	mctx := metadata.AppendToOutgoingContext(ctx, rpctypes.MetadataProlepsisRequestKey,
 		strconv.FormatUint(c.clientID, 10)+":"+strconv.FormatUint(c.requestID, 10))
 	for {
 		resp, err := c.send(mctx, op)
