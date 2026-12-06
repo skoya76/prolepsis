@@ -1939,7 +1939,12 @@ func (s *EtcdServer) apply(
 			s.w.Trigger(cc.GetId(), &confChangeResponse{s.cluster.Members(), raftAdvancedC, err})
 
 		case raftpb.EntryNomination:
-			// Raft reads the nominations of proleptors itself.
+			// Raft reads the nominations of proleptors itself. Like an empty
+			// normal entry, a nomination writes nothing to the backend, so
+			// move the consistent index forward here.
+			if shouldApplyV3 && s.consistIndex.ConsistentIndex() < e.GetIndex() {
+				s.consistIndex.SetConsistentIndex(e.GetIndex(), e.GetTerm())
+			}
 			s.setAppliedIndex(e.GetIndex())
 			s.setTerm(e.GetTerm())
 
